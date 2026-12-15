@@ -6,3 +6,10 @@ local.properties
 .DS_Store
 *.jks
 *.keystore
+
+.kotlin/
+.env
+.env.*
+setup.json
+*.apk
+*.aab

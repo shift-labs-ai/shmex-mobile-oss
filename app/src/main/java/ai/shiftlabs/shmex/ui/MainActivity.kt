@@ -58,7 +58,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,7 +94,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var bubbleOn by mutableStateOf(false); private set
     var openAiSaved by mutableStateOf(false); private set
     var languageMode by mutableStateOf(LanguageMode.AUTO); private set
-    var useContext by mutableStateOf(true); private set
+    var useContext by mutableStateOf(false); private set
     var lastRun by mutableStateOf<LastRun?>(null); private set
 
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> readSettings() }
@@ -189,14 +188,14 @@ private fun SetupScreen(vm: MainViewModel) {
                     done = vm.bubbleOn,
                     title = "Turn on the bubble",
                     detail = "In Accessibility, open Shmex Mobile and switch it on. That is what lets it " +
-                        "notice a text field and type for you.",
+                        "read the focused field, insert your words and check they arrived.",
                     action = "Open",
                 ) { context.startActivity(Intent(SystemSettings.ACTION_ACCESSIBILITY_SETTINGS)) }
             }
         }
 
         Section("Try it here") {
-            var draft by rememberSaveable { mutableStateOf("") }
+            var draft by remember { mutableStateOf("") }
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
@@ -217,6 +216,9 @@ private fun SetupScreen(vm: MainViewModel) {
                 action = if (vm.openAiSaved) "Replace" else "Add key",
                 onAction = { editingKey = true },
             )
+            if (vm.openAiSaved) {
+                TextButton(onClick = { vm.saveOpenAiKey("") }) { Text("Remove key") }
+            }
         }
 
         Section("Language") {
@@ -235,7 +237,7 @@ private fun SetupScreen(vm: MainViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Use nearby text as a hint", style = MaterialTheme.typography.bodyLarge)
-                    Caption("Sends the few words before the cursor to OpenAI with the recording, so names and spelling match. Never used in private fields.")
+                    Caption("Send up to 300 characters before the cursor to OpenAI to help with spelling. Skipped when the field requests private input.")
                 }
                 Spacer(Modifier.width(12.dp))
                 Switch(checked = vm.useContext, onCheckedChange = vm::setContextHint)
@@ -362,7 +364,7 @@ private fun KeyDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
         title = { Text("OpenAI key") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Caption("Stored encrypted on this phone and sent only to OpenAI.")
+                Caption("Stored encrypted on this phone. OpenAI charges your account for transcription.")
                 OutlinedTextField(key, { key = it }, label = { Text("Key") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))

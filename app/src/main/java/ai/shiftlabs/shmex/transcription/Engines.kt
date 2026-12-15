@@ -15,13 +15,15 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** What was heard, and which model heard it. */
+/** What was heard and which service transcribed it. */
 data class Transcript(val text: String, val engine: String)
 
 /** A failure with wording fit to show in the bubble. */
 class TranscriptionException(val userMessage: String) : Exception(userMessage)
 
 private val http: OkHttpClient = OkHttpClient.Builder()
+    .followRedirects(false)
+    .followSslRedirects(false)
     .connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(90, TimeUnit.SECONDS)
     .writeTimeout(60, TimeUnit.SECONDS)

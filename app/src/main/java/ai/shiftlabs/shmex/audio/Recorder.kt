@@ -30,13 +30,12 @@ class Recorder {
 
     @Volatile private var stopRequested = false
 
-    /**
-     * Records until [stop] is called or [maxMillis] passes. [onAudio] gets each 40 ms slice as it
-     * is captured and [onLevel] its loudness, 0 to 1, both on a background thread.
-     */
+    // Reset on the caller thread so an immediate stop survives dispatch to the audio thread.
+    fun prepare() { stopRequested = false }
+
+    /** Records until stopped or timed out. Reports each slice's loudness to the waveform. */
     @SuppressLint("MissingPermission")
-    suspend fun record(maxMillis: Long, onAudio: (ByteArray) -> Unit = {}, onLevel: (Float) -> Unit): Recording = withContext(Dispatchers.IO) {
-        stopRequested = false
+    suspend fun record(maxMillis: Long, onLevel: (Float) -> Unit): Recording = withContext(Dispatchers.IO) {
         val minBuffer = AudioRecord.getMinBufferSize(
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
@@ -68,7 +67,7 @@ class Recorder {
             while (out.size() < maxBytes) {
                 if (stopRequested && tailSlices-- <= 0) break
                 val read = record.read(slice, 0, slice.size)
-                if (read <= 0) break
+                check(read > 0) { "Audio input interrupted" }
                 var sum = 0.0
                 for (i in 0 until read) {
                     val sample = slice[i].toInt()
@@ -79,7 +78,6 @@ class Recorder {
                 bytes.clear()
                 bytes.asShortBuffer().put(slice, 0, read)
                 out.write(bytes.array(), 0, read * 2)
-                onAudio(bytes.array().copyOf(read * 2))
                 // Speech sits far below full scale, so stretch it to fill the meter.
                 val rms = sqrt(sum / read) / Short.MAX_VALUE
                 onLevel((rms * 9).toFloat().coerceIn(0f, 1f))

@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Shmex Mobile</string>
     <string name="accessibility_service_summary">Shows a dictation bubble when you tap a text field.</string>
-    <string name="accessibility_service_description">Shmex Mobile notices when a text field is ready for typing, shows its bubble next to the keyboard, and types what you say at the cursor. It never shows on password, number, phone or date fields. Your recording is sent to OpenAI to be transcribed. It reads only the field you are dictating into: a few words before the cursor as a spelling hint (you can turn this off), and the field right after typing, to check the words arrived. No other typing is read.</string>
+    <string name="accessibility_service_description">Shmex Mobile shows a bubble beside the keyboard. Tap to record and send speech to OpenAI. It reads the focused field before and after inserting text to check delivery. It may use the clipboard if typing fails. Sending up to 300 characters before the cursor to OpenAI is optional and off by default.</string>
     <string name="switched_off_channel">Bubble switched off</string>
     <string name="switched_off_title">The dictation bubble was switched off</string>
     <string name="switched_off_text">Tap to turn Shmex Mobile back on.</string>

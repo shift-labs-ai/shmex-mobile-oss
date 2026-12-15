@@ -87,7 +87,7 @@ class BubbleView(context: Context, private val listener: Listener) : View(contex
         strokeWidth = dp(3f)
         color = rose
     }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFFFFF.toInt()
         textSize = dp(14f)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -201,7 +201,7 @@ class BubbleView(context: Context, private val listener: Listener) : View(contex
             State.Done -> drawTick(canvas, body.centerX(), cy)
             is State.Message -> {
                 val room = body.width() - dp(32f)
-                val text = TextUtils.ellipsize(s.text, android.text.TextPaint(textPaint), room, TextUtils.TruncateAt.END)
+                val text = TextUtils.ellipsize(s.text, textPaint, room, TextUtils.TruncateAt.END)
                 val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2
                 canvas.drawText(text, 0, text.length, body.left + dp(16f), baseline, textPaint)
             }

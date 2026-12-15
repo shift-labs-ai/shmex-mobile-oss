@@ -32,7 +32,7 @@ class Settings private constructor(context: Context) {
 
     /** Send the words just before the cursor along with the audio, to help with names and spelling. */
     var useContext: Boolean
-        get() = prefs.getBoolean(KEY_CONTEXT, true)
+        get() = prefs.getBoolean(KEY_CONTEXT, false)
         set(value) = prefs.edit().putBoolean(KEY_CONTEXT, value).apply()
 
     var openAiKey: String
@@ -82,6 +82,7 @@ class Settings private constructor(context: Context) {
      * whoever sets the phone up), stores its values encrypted and deletes it.
      */
     fun importSetupFile(context: Context) {
+        if (!ai.shiftlabs.shmex.BuildConfig.DEBUG) return
         val file = File(context.filesDir, "setup.json")
         if (!file.exists()) return
         val imported = mutableListOf<String>()
@@ -101,7 +102,7 @@ class Settings private constructor(context: Context) {
 
     companion object {
         private const val KEY_LANGUAGE = "language_mode"
-        private const val KEY_CONTEXT = "use_context"
+        private const val KEY_CONTEXT = "opt_in_context"
         private const val KEY_OPENAI = "openai_key"
         private const val KEY_BUBBLE_RIGHT = "bubble_right"
         private const val KEY_BUBBLE_LIFT = "bubble_lift_dp"

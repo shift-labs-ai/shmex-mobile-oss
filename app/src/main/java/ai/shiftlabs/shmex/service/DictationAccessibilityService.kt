@@ -50,8 +50,7 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
 
     private enum class Phase { IDLE, LISTENING, WORKING, SHOWING }
 
-    /** The field a dictation was started in, so the words can't land somewhere else. */
-    private data class Target(val packageName: String?, val fieldId: Int, val inputType: Int, val context: String?)
+    private var inputSession = 0L
 
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -88,6 +87,8 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
     /** Android unbinds the service when it is switched off, in Settings or by the shortcut. */
     override fun onUnbind(intent: Intent?): Boolean {
         Log.i(TAG, "service switched off")
+        onCancel()
+        session?.cancel()
         SwitchedOffNotice.show(this)
         return super.onUnbind(intent)
     }
@@ -99,7 +100,7 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
         if (event != null) scheduleRefresh()
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() = onCancel()
 
     override fun onDestroy() {
         scope.cancel()
@@ -115,10 +116,12 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
     private inner class FieldWatcher : InputMethod(this@DictationAccessibilityService) {
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
             super.onStartInput(attribute, restarting)
+            if (!restarting) inputSession++
             scheduleRefresh()
         }
 
         override fun onFinishInput() {
+            inputSession++
             super.onFinishInput()
             scheduleRefresh()
         }
@@ -141,6 +144,11 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
             main.postDelayed(settle, 900)
         }
         if (keyboard != null) lastKeyboard = keyboard
+        if (keyguard.isKeyguardLocked) {
+            onCancel()
+            removeBubble()
+            return
+        }
         val fieldReady = keyboard != null && currentField()?.let(::allowsDictation) == true && !keyguard.isKeyguardLocked
         when {
             fieldReady || phase != Phase.IDLE -> {
@@ -153,6 +161,12 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
     private fun currentField(): EditorInfo? {
         val method = inputMethod ?: return null
         return if (method.currentInputStarted) method.currentInputEditorInfo else null
+    }
+
+    private fun activeTarget(): InputTarget? {
+        if (keyguard.isKeyguardLocked) return null
+        val field = currentField()?.takeIf(::allowsDictation) ?: return null
+        return InputTarget(field.packageName ?: return null, field.fieldId, field.inputType, inputSession)
     }
 
     private fun allowsDictation(field: EditorInfo): Boolean {
@@ -192,7 +206,9 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
         // Never lower than just above the keyboard, whatever height was saved by dragging.
         val lowest = if (keyboard != null) keyboard.top - size - dp(8f) else screen.bottom - size
         val y = (floor - size - lift).coerceIn(dp(48f), maxOf(dp(48f), lowest))
-        val gravity = Gravity.TOP or if (settings.bubbleOnRight) Gravity.RIGHT else Gravity.LEFT
+        // Dragging stores a physical edge, not the reading direction.
+        val rtl = resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+        val gravity = Gravity.TOP or if (settings.bubbleOnRight != rtl) Gravity.END else Gravity.START
 
         val current = bubbleParams
         if (current == null) {
@@ -263,22 +279,19 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return show("Allow the microphone first. Tap to open", isError = true, record = false)
         }
-        val field = currentField()
-            ?: return show("Tap a text field first", isError = true, record = false)
-        val incognito = field.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
-        val target = Target(
-            packageName = field.packageName,
-            fieldId = field.fieldId,
-            inputType = field.inputType,
-            context = if (settings.useContext && !incognito) textBeforeCursor() else null,
-        )
+        val target = activeTarget() ?: return refreshBubble()
+        if (!settings.openAiConfigured) return show("Tap to add an OpenAI key", true, false)
+        val field = currentField() ?: return
+        val privateField = field.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+        val hint = if (allowHint(settings.useContext, privateField)) textBeforeCursor() else null
 
         phase = Phase.LISTENING
         cancelled = false
         bubble?.state = BubbleView.State.Listening
+        recorder.prepare()
         RecordingService.start(this)
         val startedAt = System.currentTimeMillis()
-        Log.i(TAG, "listening (context ${target.context?.length ?: 0} chars)")
+        Log.i(TAG, "listening (context ${hint?.length ?: 0} chars)")
 
         session = scope.launch {
             val recording = try {
@@ -286,7 +299,7 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
                     main.post { bubble?.pushLevel(level) }
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "recording failed: ${e.javaClass.simpleName}: ${e.message}")
+                Log.w(TAG, "recording failed: ${e.javaClass.simpleName}")
                 return@launch fail("Couldn't use the microphone", startedAt)
             } finally {
                 RecordingService.stop(this@DictationAccessibilityService)
@@ -300,7 +313,7 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
             bubble?.state = BubbleView.State.Working
             val stoppedAt = System.currentTimeMillis()
             val transcript = try {
-                OpenAiEngine.transcribe(settings, recording.toWav(), target.context)
+                OpenAiEngine.transcribe(settings, recording.toWav(), hint.takeIf { settings.useContext })
             } catch (e: TranscriptionException) {
                 Log.w(TAG, "transcription failed: ${e.userMessage}")
                 return@launch fail(e.userMessage, startedAt)
@@ -312,9 +325,11 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
             Log.i(TAG, "transcribed by ${transcript.engine}, $took ms after you stopped, ${transcript.text.length} chars")
             if (transcript.text.isEmpty()) return@launch fail("Didn't catch any words", startedAt)
 
-            val typing = Typing(target)
+            val typing = Typing()
+            if (keyguard.isKeyguardLocked) return@launch finish()
             val typedOk = type(transcript.text, target, typing)
-            Log.i(TAG, "typing ${typing.outcome.label} in ${target.packageName} (readback ${typing.readback}, field ${typing.fieldCheck})")
+            if (keyguard.isKeyguardLocked) return@launch finish()
+            Log.i(TAG, "typing ${typing.outcome.label} (readback ${typing.readback}, field ${typing.fieldCheck})")
             if (typedOk) {
                 settings.lastRun = LastRun(System.currentTimeMillis(), transcript.engine, took, null)
                 phase = Phase.SHOWING
@@ -388,9 +403,7 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
     }
 
     /** What happened while typing one dictation: flags only, never words. */
-    private class Typing(val target: Target) {
-        var sameField = false
-        var connection = false
+    private class Typing {
         var readback: Boolean? = null
         var fieldCheck: Boolean? = null
         var outcome = Outcome.COPIED
@@ -405,13 +418,9 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
      * when that can't read the field, through the screen-reader view of the focused field. When
      * it is missing, it is pasted into the focused field.
      */
-    private suspend fun type(text: String, target: Target, typing: Typing): Boolean {
-        val field = currentField()
-        typing.sameField = field != null && field.packageName == target.packageName && field.fieldId == target.fieldId
-        val connection = if (typing.sameField) inputMethod?.currentInputConnection else null
-        typing.connection = connection != null
-        if (!typing.sameField) Log.i(TAG, "field changed or closed during dictation; trying the focused field")
-
+    private suspend fun type(text: String, target: InputTarget, typing: Typing): Boolean {
+        if (!target.accepts(activeTarget())) return false
+        val connection = inputMethod?.currentInputConnection
         var fieldBefore: String? = null
         if (connection != null) {
             val before = textBefore(connection, 1)?.lastOrNull()
@@ -420,7 +429,7 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
             fieldBefore = focusedField(target)?.written()
             connection.commitText(typed, 1, null)
 
-            typing.readback = landed(connection, typed)
+            typing.readback = landed(connection, typed, target)
             if (typing.readback == null) typing.fieldCheck = landedInField(target, typed, fieldBefore)
             when {
                 typing.readback == true || typing.fieldCheck == true -> {
@@ -433,7 +442,7 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
                     return true
                 }
             }
-            Log.w(TAG, "typed text did not arrive in ${target.packageName}; pasting instead")
+            Log.w(TAG, "typed text did not arrive; pasting instead")
         }
         val pasted = pasteIntoFocusedField(text, target, fieldBefore)
         typing.outcome = if (pasted) Outcome.PASTED else Outcome.COPIED
@@ -450,12 +459,13 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
     }
 
     /** True once the typed text sits before the cursor, false if it never shows up, null if unreadable. */
-    private suspend fun landed(connection: InputMethod.AccessibilityInputConnection, typed: String): Boolean? {
+    private suspend fun landed(connection: InputMethod.AccessibilityInputConnection, typed: String, target: InputTarget): Boolean? {
         val tail = signature(typed.takeLast(TYPED_CHECK_CHARS))
         if (tail.isEmpty()) return null
         var readable = false
         repeat(TYPED_CHECK_TRIES) {
             delay(TYPED_CHECK_STEP_MILLIS)
+            if (!target.accepts(activeTarget())) return null
             val now = textBefore(connection, typed.length + 64)
             if (now != null) {
                 readable = true
@@ -466,16 +476,17 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
     }
 
     /** The focused editable field, if it belongs to the app the dictation started in. */
-    private fun focusedField(target: Target): AccessibilityNodeInfo? {
+    private fun focusedField(target: InputTarget): AccessibilityNodeInfo? {
+        if (!target.accepts(activeTarget())) return null
         val focused = try { rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) } catch (e: Exception) { null }
-        return focused?.takeIf { it.isEditable && it.packageName?.toString() == target.packageName }
+        return focused?.takeIf { it.isEditable && !it.isPassword && it.packageName?.toString() == target.app }
     }
 
     /**
      * The same check through the screen-reader view of the field: true once the field holds
      * more of the typed words than before, false if it never does, null if there is no field.
      */
-    private suspend fun landedInField(target: Target, typed: String, before: String?): Boolean? {
+    private suspend fun landedInField(target: InputTarget, typed: String, before: String?): Boolean? {
         val tail = signature(typed.takeLast(TYPED_CHECK_CHARS))
         if (tail.isEmpty()) return null
         val had = countOf(signature(before.orEmpty()), tail)
@@ -506,7 +517,7 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
      * Pastes into the field that has focus, if it is in the app the dictation started in.
      * [beforeTyping] is the field's text before the words were typed, when known.
      */
-    private suspend fun pasteIntoFocusedField(text: String, target: Target, beforeTyping: String?): Boolean {
+    private suspend fun pasteIntoFocusedField(text: String, target: InputTarget, beforeTyping: String?): Boolean {
         val focused = focusedField(target) ?: return false
         val tail = signature(text.takeLast(TYPED_CHECK_CHARS))
         val before = countOf(signature(focused.written().orEmpty()), tail)
@@ -515,6 +526,7 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
         copyToClipboard(text)
         if (!focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return false
         delay(TYPED_CHECK_STEP_MILLIS)
+        if (!target.accepts(activeTarget())) return false
         focused.refresh()
         val pasted = tail.isEmpty() || countOf(signature(focused.written().orEmpty()), tail) > before
         Log.i(TAG, if (pasted) "pasted into the focused field" else "paste did not show up in the field")
@@ -522,7 +534,11 @@ class DictationAccessibilityService : AccessibilityService(), BubbleView.Listene
     }
 
     private fun copyToClipboard(text: String) {
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Dictation", text))
+        val clip = ClipData.newPlainText("Dictation", text)
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
     }
 
     private fun dp(value: Float) = value * resources.displayMetrics.density
