@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="eggplant">#2D1B4E</color>
+    <color name="eggplant_deep">#1D1136</color>
+    <color name="rose">#E8B4B8</color>
+    <color name="window_light">#FCFAFD</color>
+    <color name="window_dark">#14101C</color>
+</resources>
