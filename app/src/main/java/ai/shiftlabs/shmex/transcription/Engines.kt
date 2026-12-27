@@ -31,9 +31,9 @@ private val http: OkHttpClient = OkHttpClient.Builder()
 
 private val WAV = "audio/wav".toMediaType()
 
-/** OpenAI speech-to-text. Tries the current model first and the older Whisper one if it isn't offered. */
+/** OpenAI speech-to-text. Tries the current model first and the previous one if it isn't offered. */
 object OpenAiEngine {
-    private val MODELS = listOf("gpt-4o-transcribe", "whisper-1")
+    private val MODELS = listOf("gpt-transcribe", "gpt-4o-transcribe")
 
     suspend fun transcribe(settings: Settings, wav: ByteArray, context: String?): Transcript =
         withContext(Dispatchers.IO) {
@@ -42,8 +42,7 @@ object OpenAiEngine {
             var last: TranscriptionException? = null
             for (model in MODELS) {
                 try {
-                    // Only the current model handles a hint well; the older one garbles the
-                    // result when the hint and the speech are in different languages.
+                    // The hint goes only to the current model; the fallback gets the bare audio.
                     val hint = context.takeIf { model == MODELS.first() }
                     var text = call(settings.openAiKey, model, wav, language, hint)
                     if (hint != null && isEchoOf(text, hint)) {
@@ -70,12 +69,17 @@ object OpenAiEngine {
         return said.length >= 8 && plain(hint).contains(said)
     }
 
+    /** The current model takes a list of languages; the previous one takes one at most. */
+    internal fun languageFields(model: String, language: LanguageMode): List<Pair<String, String>> =
+        if (model == MODELS.first()) language.codes.map { "languages[]" to it }
+        else listOfNotNull(language.codes.singleOrNull()?.let { "language" to it })
+
     private fun call(key: String, model: String, wav: ByteArray, language: LanguageMode, context: String?): String {
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("model", model)
             .addFormDataPart("response_format", "json")
             .addFormDataPart("file", "dictation.wav", wav.toRequestBody(WAV))
-        language.code?.let { form.addFormDataPart("language", it) }
+        languageFields(model, language).forEach { (name, code) -> form.addFormDataPart(name, code) }
         // The words before the cursor steer spelling and names; they are not instructions.
         if (!context.isNullOrBlank()) form.addFormDataPart("prompt", context)
 
@@ -93,7 +97,7 @@ object OpenAiEngine {
                     401 -> throw TranscriptionException("OpenAI rejected the key. Replace it in the app")
                     403, 404 -> throw ModelUnavailable()
                     429 -> throw TranscriptionException("OpenAI is out of quota or too busy")
-                    400 -> if (body.contains("model", ignoreCase = true)) throw ModelUnavailable()
+                    400 -> if (body.contains("model", ignoreCase = true) || body.contains("language", ignoreCase = true)) throw ModelUnavailable()
                            else throw TranscriptionException("OpenAI couldn't read the recording")
                     else -> throw TranscriptionException("OpenAI answered with error ${response.code}")
                 }

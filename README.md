@@ -44,7 +44,7 @@ trust, use a dedicated key with limited permissions, and keep debugging access r
 3. Tap **Try it here** to open the keyboard. Tap the bubble, speak, then tap ✓.
    Review the text before sending it. The app does not press Send.
 
-Language detection is automatic. You can also select English or Hebrew explicitly.
+Language detection is automatic. You can also select English, Hebrew or both.
 To stop using the app, disable its accessibility service and tap **Remove key**.
 Removing a key from this phone does not revoke it at OpenAI.
 
@@ -78,7 +78,7 @@ Removing a key from this phone does not revoke it at OpenAI.
 | No bubble | Open the on-screen keyboard in a normal text field. Check Accessibility again after force-stopping the app. |
 | OpenAI rejects a request | Check the key, model access, API billing and network connection. A ChatGPT subscription does not cover API usage. |
 | Text is copied instead of inserted | Return to the intended field and paste manually. Some editors do not support direct insertion. |
-| Transcription takes time | Upload starts when recording finishes. The app tries `gpt-4o-transcribe`, with `whisper-1` as a fallback for model access errors. A suspected echo of a spelling hint can trigger another request without the hint. Retries may cost extra. |
+| Transcription takes time | Upload starts when recording finishes. The app tries `gpt-transcribe`, with `gpt-4o-transcribe` as a fallback for model access or language errors. A suspected echo of a spelling hint can trigger another request without the hint. Retries may cost extra. |
 
 ## Development
 

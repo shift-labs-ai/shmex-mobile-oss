@@ -16,7 +16,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 const val TAG = "ShmexMobile"
 
-enum class LanguageMode(val code: String?) { AUTO(null), HEBREW("he"), ENGLISH("en") }
+/** The languages to tell OpenAI to expect; none means it works that out itself. */
+enum class LanguageMode(vararg val codes: String) { AUTO, HEBREW_ENGLISH("he", "en"), HEBREW("he"), ENGLISH("en") }
 
 /** What the last dictation did, for the status line in the app. Never holds the words. */
 data class LastRun(val at: Long, val engine: String?, val millis: Long, val error: String?)
