@@ -223,13 +223,16 @@ private fun SetupScreen(vm: MainViewModel) {
 
         Section("Language") {
             Choice(
-                options = listOf(LanguageMode.AUTO to "Automatic", LanguageMode.HEBREW to "עברית", LanguageMode.ENGLISH to "English"),
+                options = listOf(LanguageMode.AUTO to "Auto", LanguageMode.HEBREW_ENGLISH to "Both", LanguageMode.HEBREW to "עברית", LanguageMode.ENGLISH to "English"),
                 selected = vm.languageMode,
                 onSelect = vm::choose,
             )
             Caption(
-                if (vm.languageMode == LanguageMode.AUTO) "The language is worked out from your voice, each time."
-                else "OpenAI is told which language to expect."
+                when (vm.languageMode) {
+                    LanguageMode.AUTO -> "The language is worked out from your voice, each time."
+                    LanguageMode.HEBREW_ENGLISH -> "OpenAI is told to expect Hebrew, English or a mix."
+                    else -> "OpenAI is told which language to expect."
+                }
             )
         }
 

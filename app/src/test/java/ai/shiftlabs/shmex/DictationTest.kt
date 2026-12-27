@@ -1,6 +1,7 @@
 package ai.shiftlabs.shmex
 
 import ai.shiftlabs.shmex.audio.Recording
+import ai.shiftlabs.shmex.core.LanguageMode
 import ai.shiftlabs.shmex.service.InputTarget
 import ai.shiftlabs.shmex.service.allowHint
 import ai.shiftlabs.shmex.transcription.OpenAiEngine
@@ -37,6 +38,14 @@ class DictationTest {
     @Test fun newSpeechAndShortRepliesAreNotEchoes() {
         assertFalse(OpenAiEngine.isEchoOf("Yes", "Yes please"))
         assertFalse(OpenAiEngine.isEchoOf("The red bicycle", "The blue bicycle"))
+    }
+
+    @Test fun bothLanguagesGoOnlyToTheModelThatTakesAList() {
+        val both = LanguageMode.HEBREW_ENGLISH
+        assertEquals(listOf("languages[]" to "he", "languages[]" to "en"), OpenAiEngine.languageFields("gpt-transcribe", both))
+        assertTrue(OpenAiEngine.languageFields("gpt-4o-transcribe", both).isEmpty())
+        assertEquals(listOf("language" to "he"), OpenAiEngine.languageFields("gpt-4o-transcribe", LanguageMode.HEBREW))
+        assertTrue(OpenAiEngine.languageFields("gpt-transcribe", LanguageMode.AUTO).isEmpty())
     }
 
     @Test fun waveHeaderMatchesOneSecondOfMonoAudio() {
